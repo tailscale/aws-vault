@@ -157,10 +157,17 @@ func NewAssumeRoleWithWebIdentityProvider(k keyring.Keyring, config *ProfileConf
 func NewSSORoleCredentialsProvider(oidcKeyring, sessionKeyring keyring.Keyring, config *ProfileConfig, useSessionCache bool) (aws.CredentialsProvider, error) {
 	cfg := NewAwsConfig(config.SSORegion, config.STSRegionalEndpoints, config.EndpointURL)
 
+	var ssoOptions []func(*sso.Options)
+	var oidcOptions []func(*ssooidc.Options)
+	if dualStack := config.UseDualStackEndpoint; dualStack != aws.DualStackEndpointStateUnset {
+		ssoOptions = append(ssoOptions, func(o *sso.Options) { o.EndpointOptions.UseDualStackEndpoint = dualStack })
+		oidcOptions = append(oidcOptions, func(o *ssooidc.Options) { o.EndpointOptions.UseDualStackEndpoint = dualStack })
+	}
+
 	ssoRoleCredentialsProvider := &SSORoleCredentialsProvider{
-		OIDCClient:    ssooidc.NewFromConfig(cfg),
+		OIDCClient:    ssooidc.NewFromConfig(cfg, oidcOptions...),
 		StartURL:      config.SSOStartURL,
-		SSOClient:     sso.NewFromConfig(cfg),
+		SSOClient:     sso.NewFromConfig(cfg, ssoOptions...),
 		AccountID:     config.SSOAccountID,
 		RoleName:      config.SSORoleName,
 		UseStdout:     config.SSOUseStdout,

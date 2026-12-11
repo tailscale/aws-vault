@@ -342,24 +342,51 @@ func TestHandleCallback_MissingCode(t *testing.T) {
 
 func TestAuthorizeURL(t *testing.T) {
 	for _, c := range []struct {
-		region, endpoint, want string
+		region, endpoint string
+		dualStack        bool
+		want             string
 	}{
-		{"eu-west-1", "", "https://oidc.eu-west-1.amazonaws.com/authorize"},
-		{"cn-north-1", "", "https://oidc.cn-north-1.amazonaws.com.cn/authorize"},
-		{"us-iso-east-1", "", "https://oidc.us-iso-east-1.c2s.ic.gov/authorize"},
-		{"eu-west-1", "https://proxy.example.com/oidc", "https://proxy.example.com/oidc/authorize"},
-		{"eu-west-1", "oidc.example.com", ""}, // not an absolute URL
+		{"eu-west-1", "", false, "https://oidc.eu-west-1.amazonaws.com/authorize"},
+		{"cn-north-1", "", false, "https://oidc.cn-north-1.amazonaws.com.cn/authorize"},
+		{"us-iso-east-1", "", false, "https://oidc.us-iso-east-1.c2s.ic.gov/authorize"},
+		{"eu-west-1", "https://proxy.example.com/oidc", false, "https://proxy.example.com/oidc/authorize"},
+		{"eu-west-1", "oidc.example.com", false, ""}, // not an absolute URL
+		{"eu-west-1", "", true, "https://oidc.eu-west-1.api.aws/authorize"},
+		{"cn-north-1", "", true, "https://oidc.cn-north-1.api.amazonwebservices.com.cn/authorize"},
+		{"eu-west-1", "https://proxy.example.com/oidc", true, ""}, // dual-stack and a custom endpoint conflict
 	} {
-		cp, err := NewSSORoleCredentialsProvider(nil, nil, &ProfileConfig{SSORegion: c.region, EndpointURL: c.endpoint}, false)
+		config := &ProfileConfig{SSORegion: c.region, EndpointURL: c.endpoint}
+		if c.dualStack {
+			config.UseDualStackEndpoint = aws.DualStackEndpointStateEnabled
+		}
+		cp, err := NewSSORoleCredentialsProvider(nil, nil, config, false)
 		if err != nil {
 			t.Fatal(err)
 		}
 		u, err := cp.(*SSORoleCredentialsProvider).authorizeURL(context.Background())
 		switch {
 		case c.want == "" && err == nil:
-			t.Errorf("%s %q: got %s, want an error", c.region, c.endpoint, u)
+			t.Errorf("%s %q dualstack=%v: got %s, want an error", c.region, c.endpoint, c.dualStack, u)
 		case c.want != "" && (err != nil || u.String() != c.want):
-			t.Errorf("%s %q: got %v, %v; want %s", c.region, c.endpoint, u, err, c.want)
+			t.Errorf("%s %q dualstack=%v: got %v, %v; want %s", c.region, c.endpoint, c.dualStack, u, err, c.want)
 		}
+	}
+}
+
+// The authorize URL and the OIDC and SSO API calls must use the same endpoint
+// family: an Identity Center instance migrated to dual-stack fails the IdP
+// handoff when the browser is sent to the IPv4-only endpoint.
+func TestSSOClientsUseDualStack(t *testing.T) {
+	config := &ProfileConfig{SSORegion: "eu-west-1", UseDualStackEndpoint: aws.DualStackEndpointStateEnabled}
+	cp, err := NewSSORoleCredentialsProvider(nil, nil, config, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := cp.(*SSORoleCredentialsProvider)
+	if got := p.OIDCClient.Options().EndpointOptions.UseDualStackEndpoint; got != aws.DualStackEndpointStateEnabled {
+		t.Errorf("OIDC client UseDualStackEndpoint = %v, want enabled", got)
+	}
+	if got := p.SSOClient.Options().EndpointOptions.UseDualStackEndpoint; got != aws.DualStackEndpointStateEnabled {
+		t.Errorf("SSO client UseDualStackEndpoint = %v, want enabled", got)
 	}
 }

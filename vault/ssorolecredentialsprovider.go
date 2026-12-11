@@ -492,8 +492,10 @@ func (p *SSORoleCredentialsProvider) pkceScopes() []string {
 func (p *SSORoleCredentialsProvider) authorizeURL(ctx context.Context) (*url.URL, error) {
 	o := p.OIDCClient.Options()
 	e, err := o.EndpointResolverV2.ResolveEndpoint(ctx, ssooidc.EndpointParameters{
-		Region:   aws.String(o.Region),
-		Endpoint: o.BaseEndpoint,
+		Region:       aws.String(o.Region),
+		Endpoint:     o.BaseEndpoint,
+		UseDualStack: aws.Bool(o.EndpointOptions.UseDualStackEndpoint == aws.DualStackEndpointStateEnabled),
+		UseFIPS:      aws.Bool(o.EndpointOptions.UseFIPSEndpoint == aws.FIPSEndpointStateEnabled),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve the OIDC endpoint: %w", err)

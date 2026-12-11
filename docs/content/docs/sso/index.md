@@ -94,6 +94,24 @@ that you can close it:
 
 ![The sign-in tab after approving access in the browser](sso-signin-success.png)
 
+### Dual-stack endpoints
+
+IAM Identity Center instances that have moved to dual-stack (IPv4 and IPv6) endpoints, with an access portal on
+`*.portal.<region>.app.aws`, need sign-in to use the dual-stack OIDC endpoint too. Otherwise a fresh sign-in through an
+external identity provider can fail at the handoff back to AWS, and only succeeds once the browser already has an
+access portal session. Set `use_dualstack_endpoint`, as for the AWS CLI:
+
+```ini
+[profile work]
+sso_session=my-sso
+sso_account_id=123456789012
+sso_role_name=Admin
+use_dualstack_endpoint=true
+```
+
+or set `AWS_USE_DUALSTACK_ENDPOINT=true`. The setting applies to the IAM Identity Center OIDC and portal endpoints,
+including the sign-in page that `aws-vault` opens. It can't be combined with `endpoint_url`.
+
 ## Assuming a role with SSO
 
 If your SSO Permission Set allows you to assume another IAM role

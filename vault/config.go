@@ -7,9 +7,11 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
 	ini "gopkg.in/ini.v1"
 )
 
@@ -151,6 +153,7 @@ type ProfileSection struct {
 	WebIdentityTokenProcess string `ini:"web_identity_token_process,omitempty"`
 	STSRegionalEndpoints    string `ini:"sts_regional_endpoints,omitempty"`
 	EndpointURL             string `ini:"endpoint_url,omitempty"`
+	UseDualStackEndpoint    string `ini:"use_dualstack_endpoint,omitempty"`
 	SessionTags             string `ini:"session_tags,omitempty"`
 	TransitiveSessionTags   string `ini:"transitive_session_tags,omitempty"`
 	SourceIdentity          string `ini:"source_identity,omitempty"`
@@ -448,6 +451,13 @@ func (cl *ConfigLoader) populateFromConfigFile(config *ProfileConfig, profileNam
 	if config.EndpointURL == "" {
 		config.EndpointURL = psection.EndpointURL
 	}
+	if config.UseDualStackEndpoint == aws.DualStackEndpointStateUnset && psection.UseDualStackEndpoint != "" {
+		state, err := parseDualStackEndpointState(psection.UseDualStackEndpoint)
+		if err != nil {
+			return fmt.Errorf("parsing use_dualstack_endpoint in profile '%s': %w", profileName, err)
+		}
+		config.UseDualStackEndpoint = state
+	}
 	if config.SourceIdentity == "" {
 		config.SourceIdentity = psection.SourceIdentity
 	}
@@ -491,6 +501,34 @@ func (cl *ConfigLoader) populateFromConfigFile(config *ProfileConfig, profileNam
 	return nil
 }
 
+// parseDualStackEndpointState parses a use_dualstack_endpoint value.
+func parseDualStackEndpointState(v string) (aws.DualStackEndpointState, error) {
+	b, err := strconv.ParseBool(v)
+	if err != nil {
+		return aws.DualStackEndpointStateUnset, fmt.Errorf("%q is not a boolean", v)
+	}
+	if b {
+		return aws.DualStackEndpointStateEnabled, nil
+	}
+	return aws.DualStackEndpointStateDisabled, nil
+}
+
+// dualStackFromEnv sets profile.UseDualStackEndpoint from AWS_USE_DUALSTACK_ENDPOINT
+// if it is not already set.
+func dualStackFromEnv(profile *ProfileConfig) {
+	v := os.Getenv("AWS_USE_DUALSTACK_ENDPOINT")
+	if v == "" || profile.UseDualStackEndpoint != aws.DualStackEndpointStateUnset {
+		return
+	}
+	state, err := parseDualStackEndpointState(v)
+	if err != nil {
+		log.Printf("Ignoring AWS_USE_DUALSTACK_ENDPOINT: %v", err)
+		return
+	}
+	log.Printf("Using use_dualstack_endpoint %q from AWS_USE_DUALSTACK_ENDPOINT", v)
+	profile.UseDualStackEndpoint = state
+}
+
 func (cl *ConfigLoader) populateFromEnv(profile *ProfileConfig) {
 	if region := os.Getenv("AWS_REGION"); region != "" && profile.Region == "" {
 		log.Printf("Using region %q from AWS_REGION", region)
@@ -511,6 +549,8 @@ func (cl *ConfigLoader) populateFromEnv(profile *ProfileConfig) {
 		log.Printf("Using %q from AWS_ENDPOINT_URL", endpointURL)
 		profile.EndpointURL = endpointURL
 	}
+
+	dualStackFromEnv(profile)
 
 	if mfaSerial := os.Getenv("AWS_MFA_SERIAL"); mfaSerial != "" && profile.MfaSerial == "" {
 		log.Printf("Using mfa_serial %q from AWS_MFA_SERIAL", mfaSerial)
@@ -656,6 +696,10 @@ type ProfileConfig struct {
 
 	// EndpointURL specifies custom endpoint URL
 	EndpointURL string
+
+	// UseDualStackEndpoint selects the dual-stack (IPv4 and IPv6) IAM Identity Center
+	// OIDC and portal endpoints, from use_dualstack_endpoint or AWS_USE_DUALSTACK_ENDPOINT.
+	UseDualStackEndpoint aws.DualStackEndpointState
 
 	// Mfa config
 	MfaSerial       string

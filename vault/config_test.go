@@ -6,8 +6,10 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/byteness/aws-vault/v7/vault"
 	"github.com/google/go-cmp/cmp"
 )
@@ -709,5 +711,53 @@ source_profile = self
 	}
 	if config.SourceProfile == nil || config.SourceProfile.ProfileName != "self" || config.SourceProfile.SourceProfile != nil {
 		t.Fatalf("d should source from self, which has no source profile, got %+v", config.SourceProfile)
+	}
+}
+
+const dualStackConfig = `[default]
+use_dualstack_endpoint = true
+
+[profile inherits]
+sso_start_url = https://sso.example/start
+
+[profile off]
+use_dualstack_endpoint = false
+
+[profile bogus]
+use_dualstack_endpoint = maybe
+`
+
+func TestUseDualStackEndpoint(t *testing.T) {
+	f := newConfigFile(t, []byte(dualStackConfig))
+	configFile, err := vault.LoadConfig(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, c := range []struct {
+		profile, env string
+		want         aws.DualStackEndpointState
+	}{
+		{"inherits", "", aws.DualStackEndpointStateEnabled},
+		{"off", "", aws.DualStackEndpointStateDisabled},
+		{"inherits", "false", aws.DualStackEndpointStateDisabled}, // env wins over the file
+		{"off", "true", aws.DualStackEndpointStateEnabled},
+	} {
+		t.Run(c.profile+"/"+c.env, func(t *testing.T) {
+			if c.env != "" {
+				t.Setenv("AWS_USE_DUALSTACK_ENDPOINT", c.env)
+			}
+			config, err := (&vault.ConfigLoader{File: configFile}).GetProfileConfig(c.profile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if config.UseDualStackEndpoint != c.want {
+				t.Errorf("UseDualStackEndpoint = %v, want %v", config.UseDualStackEndpoint, c.want)
+			}
+		})
+	}
+
+	if _, err := (&vault.ConfigLoader{File: configFile}).GetProfileConfig("bogus"); err == nil || !strings.Contains(err.Error(), "use_dualstack_endpoint") {
+		t.Errorf("GetProfileConfig(bogus) error = %v, want one naming use_dualstack_endpoint", err)
 	}
 }
